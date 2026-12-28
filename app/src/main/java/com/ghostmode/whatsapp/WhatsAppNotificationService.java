@@ -86,6 +86,11 @@ public class WhatsAppNotificationService extends NotificationListenerService {
                 : "UNKNOWN NUMBER";
         }
 
+        if ("MESSAGE".equals(type)) {
+            suppress = "UNKNOWN NUMBER".equals(contactStatus)
+                && settings.getBoolean("manage_messages", false);
+        }
+
         String time = new SimpleDateFormat(
             "yyyy-MM-dd HH:mm:ss",
             Locale.getDefault()
@@ -95,7 +100,9 @@ public class WhatsAppNotificationService extends NotificationListenerService {
             title, message, type, phone, contactStatus, time
         );
 
-        showGhostAlert(type, title, message, phone, contactStatus);
+        if (!"MESSAGE".equals(type) || "UNKNOWN NUMBER".equals(contactStatus)) {
+            showGhostAlert(type, title, message, phone, contactStatus);
+        }
 
         if (suppress && sbn.isClearable()) {
             cancelNotification(sbn.getKey());
