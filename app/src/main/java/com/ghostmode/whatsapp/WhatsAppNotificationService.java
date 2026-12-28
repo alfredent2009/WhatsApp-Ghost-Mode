@@ -95,7 +95,7 @@ public class WhatsAppNotificationService extends NotificationListenerService {
             title, message, type, phone, contactStatus, time
         );
 
-        showGhostAlert(type, title, message);
+        showGhostAlert(type, title, message, phone, contactStatus);
 
         if (suppress && sbn.isClearable()) {
             cancelNotification(sbn.getKey());
@@ -221,7 +221,9 @@ public class WhatsAppNotificationService extends NotificationListenerService {
     private void showGhostAlert(
         String type,
         String sender,
-        String message
+        String message,
+        String phone,
+        String contactStatus
     ) {
         try {
             String channelId = "ghost_alerts";
@@ -257,8 +259,18 @@ public class WhatsAppNotificationService extends NotificationListenerService {
 
             Notification alert = builder
                 .setSmallIcon(android.R.drawable.ic_dialog_info)
-                .setContentTitle("WhatsApp " + type + ": " + sender)
-                .setContentText(alertMessage)
+                .setContentTitle(
+                    "UNKNOWN NUMBER".equals(contactStatus)
+                        ? ("CALL".equals(type)
+                            ? "UNKNOWN NUMBER CALL"
+                            : "UNKNOWN NUMBER MESSAGE")
+                        : "WhatsApp " + type + ": " + sender
+                )
+                .setContentText(
+                    "UNKNOWN NUMBER".equals(contactStatus)
+                        ? ("Unknown number: " + (phone.isEmpty() ? sender : phone))
+                        : alertMessage
+                )
                 .setAutoCancel(true)
                 .build();
 
