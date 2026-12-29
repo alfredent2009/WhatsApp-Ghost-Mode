@@ -146,6 +146,18 @@ public class WhatsAppNotificationService extends NotificationListenerService {
             Log.d(TAG, "Notification dismissed: " + type);
         }
 
+        if ("MESSAGE".equals(type)
+                && settings.getBoolean("ai_auto_reply", false)) {
+            String diagnostic =
+                "Group flag: " + hasGroupFlag
+                + " | Is group: " + isGroupConversation
+                + " | Reply action: "
+                + (findReplyAction(notification) != null);
+            showGhostAlert(
+                "EMOJI CHECK", title, diagnostic, "", "DIAGNOSTIC"
+            );
+        }
+
         // Emoji only replies to explicitly identified private messages.
         if ("MESSAGE".equals(type)
                 && hasGroupFlag
