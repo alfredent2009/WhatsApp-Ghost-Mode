@@ -75,10 +75,19 @@ public class WhatsAppNotificationService extends NotificationListenerService {
             suppress = settings.getBoolean("manage_messages", false);
         }
 
-        String phone = "";
-        String contactStatus = "UNAVAILABLE";
+        boolean isGroupConversation =
+            Build.VERSION.SDK_INT >= 24
+                && extras.getBoolean(
+                    Notification.EXTRA_IS_GROUP_CONVERSATION,
+                    false
+                );
 
-        if (looksLikePhoneNumber(title)) {
+        String phone = "";
+        String contactStatus = isGroupConversation
+            ? "GROUP CHAT"
+            : "UNAVAILABLE";
+
+        if (!isGroupConversation && looksLikePhoneNumber(title)) {
             phone = title;
 
             contactStatus = isSavedContact(phone)
