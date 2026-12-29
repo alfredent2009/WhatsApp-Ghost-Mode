@@ -1,4 +1,3 @@
-
 package com.ghostmode.whatsapp;
 
 import android.service.notification.NotificationListenerService;
@@ -6,6 +5,8 @@ import android.service.notification.StatusBarNotification;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
+import android.app.RemoteInput;
+import android.app.PendingIntent;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.Build;
@@ -18,9 +19,17 @@ import android.net.Uri;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.io.OutputStream;
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public class WhatsAppNotificationService extends NotificationListenerService {
 
@@ -28,6 +37,11 @@ public class WhatsAppNotificationService extends NotificationListenerService {
     private static final String PREFS = "GhostModeData";
     private static final String SETTINGS = "GhostModeSettings";
     private static final String KEY_MESSAGES = "notifications";
+    private static final String AI_URL =
+        "http://127.0.0.1:8080/v1/chat/completions";
+
+    private static final ExecutorService AI_EXECUTOR =
+        Executors.newSingleThreadExecutor();
 
     @Override
     public void onNotificationPosted(StatusBarNotification sbn) {
@@ -60,6 +74,14 @@ public class WhatsAppNotificationService extends NotificationListenerService {
             message = extractedText.toString();
         }
 
+        if (message.trim().isEmpty()) {
+            CharSequence bigText =
+                extras.getCharSequence(Notification.EXTRA_BIG_TEXT);
+            if (bigText != null) {
+                message = bigText.toString();
+            }
+        }
+
         String type = detectType(notification, title, message);
 
         SharedPreferences settings =
@@ -75,8 +97,14 @@ public class WhatsAppNotificationService extends NotificationListenerService {
             suppress = settings.getBoolean("manage_messages", false);
         }
 
-        boolean isGroupConversation =
+        boolean hasGroupFlag =
             Build.VERSION.SDK_INT >= 24
+                && extras.containsKey(
+                    Notification.EXTRA_IS_GROUP_CONVERSATION
+                );
+
+        boolean isGroupConversation =
+            hasGroupFlag
                 && extras.getBoolean(
                     Notification.EXTRA_IS_GROUP_CONVERSATION,
                     false
@@ -89,7 +117,6 @@ public class WhatsAppNotificationService extends NotificationListenerService {
 
         if (!isGroupConversation && looksLikePhoneNumber(title)) {
             phone = title;
-
             contactStatus = isSavedContact(phone)
                 ? "SAVED CONTACT"
                 : "UNKNOWN NUMBER";
@@ -109,13 +136,240 @@ public class WhatsAppNotificationService extends NotificationListenerService {
             title, message, type, phone, contactStatus, time
         );
 
-        if (!"MESSAGE".equals(type) || "UNKNOWN NUMBER".equals(contactStatus)) {
+        if (!"MESSAGE".equals(type)
+                || "UNKNOWN NUMBER".equals(contactStatus)) {
             showGhostAlert(type, title, message, phone, contactStatus);
         }
 
         if (suppress && sbn.isClearable()) {
             cancelNotification(sbn.getKey());
             Log.d(TAG, "Notification dismissed: " + type);
+        }
+
+        // Emoji only replies to explicitly identified private messages.
+        if ("MESSAGE".equals(type)
+                && hasGroupFlag
+                && !isGroupConversation
+                && settings.getBoolean("ai_auto_reply", false)
+                && !message.trim().isEmpty()) {
+
+            Notification.Action replyAction =
+                findReplyAction(notification);
+
+            if (replyAction != null) {
+                final String sender = title;
+                final String incomingMessage = message;
+                final String fingerprint =
+                    sbn.getKey() + "|" + incomingMessage;
+
+                AI_EXECUTOR.execute(() ->
+                    generateAndSendReply(
+                        replyAction, sender, incomingMessage, fingerprint
+                    )
+                );
+            } else {
+                Log.d(TAG, "No WhatsApp reply action available.");
+            }
+        }
+    }
+
+    private Notification.Action findReplyAction(
+        Notification notification
+    ) {
+        Notification.Action[] actions = notification.actions;
+
+        if (actions == null) {
+            return null;
+        }
+
+        for (Notification.Action action : actions) {
+            RemoteInput[] inputs = action.getRemoteInputs();
+
+            if (inputs != null && inputs.length > 0
+                    && action.actionIntent != null) {
+                return action;
+            }
+        }
+
+        return null;
+    }
+
+    private void generateAndSendReply(
+        Notification.Action action,
+        String sender,
+        String incomingMessage,
+        String fingerprint
+    ) {
+        SharedPreferences prefs =
+            getSharedPreferences(SETTINGS, MODE_PRIVATE);
+
+        String previous = prefs.getString(
+            "last_ai_reply_fingerprint", ""
+        );
+
+        long previousTime = prefs.getLong(
+            "last_ai_reply_time", 0
+        );
+
+        long now = System.currentTimeMillis();
+
+        if (fingerprint.equals(previous)
+                && now - previousTime < 30000) {
+            Log.d(TAG, "Duplicate AI reply skipped.");
+            return;
+        }
+
+        prefs.edit()
+            .putString("last_ai_reply_fingerprint", fingerprint)
+            .putLong("last_ai_reply_time", now)
+            .apply();
+
+        try {
+            String reply = requestAIReply(sender, incomingMessage);
+
+            if (reply == null || reply.trim().isEmpty()) {
+                Log.e(TAG, "Emoji returned an empty reply.");
+                return;
+            }
+
+            RemoteInput[] remoteInputs = action.getRemoteInputs();
+
+            if (remoteInputs == null || remoteInputs.length == 0) {
+                return;
+            }
+
+            Bundle results = new Bundle();
+            boolean added = false;
+
+            for (RemoteInput input : remoteInputs) {
+                if (input.getAllowFreeFormInput()) {
+                    results.putCharSequence(
+                        input.getResultKey(), reply.trim()
+                    );
+                    added = true;
+                }
+            }
+
+            if (!added) {
+                Log.e(TAG, "No free-form WhatsApp reply input.");
+                return;
+            }
+
+            android.content.Intent fillInIntent =
+                new android.content.Intent();
+
+            RemoteInput.addResultsToIntent(
+                remoteInputs, fillInIntent, results
+            );
+
+            action.actionIntent.send(
+                this, 0, fillInIntent
+            );
+
+            Log.d(TAG, "Emoji WhatsApp reply sent.");
+
+        } catch (Exception e) {
+            Log.e(TAG, "Emoji auto-reply failed", e);
+        }
+    }
+
+    private String requestAIReply(
+        String sender,
+        String incomingMessage
+    ) throws Exception {
+
+        HttpURLConnection connection = null;
+
+        try {
+            URL url = new URL(AI_URL);
+            connection = (HttpURLConnection) url.openConnection();
+
+            connection.setRequestMethod("POST");
+            connection.setConnectTimeout(10000);
+            connection.setReadTimeout(45000);
+            connection.setDoOutput(true);
+            connection.setRequestProperty(
+                "Content-Type", "application/json"
+            );
+
+            JSONObject systemMessage = new JSONObject();
+            systemMessage.put(
+                "role", "system"
+            );
+            systemMessage.put(
+                "content",
+                "You are Emoji, a friendly WhatsApp assistant. " +
+                "Write a natural, helpful, concise reply as the " +
+                "phone owner's assistant. Do not claim to be the " +
+                "phone owner. Do not invent personal facts or " +
+                "make promises. Usually reply in one or two " +
+                "sentences. Do not mention AI unless asked."
+            );
+
+            JSONObject userMessage = new JSONObject();
+            userMessage.put("role", "user");
+            userMessage.put(
+                "content",
+                "Sender: " + sender +
+                "\nIncoming WhatsApp message: " + incomingMessage
+            );
+
+            JSONArray messages = new JSONArray();
+            messages.put(systemMessage);
+            messages.put(userMessage);
+
+            JSONObject request = new JSONObject();
+            request.put("model", "Qwen2.5-0.5B-Instruct");
+            request.put("messages", messages);
+            request.put("max_tokens", 100);
+            request.put("temperature", 0.7);
+
+            byte[] body = request.toString().getBytes(
+                StandardCharsets.UTF_8
+            );
+
+            try (OutputStream output = connection.getOutputStream()) {
+                output.write(body);
+            }
+
+            int status = connection.getResponseCode();
+
+            if (status < 200 || status >= 300) {
+                Log.e(TAG, "Local AI HTTP error: " + status);
+                return null;
+            }
+
+            StringBuilder response = new StringBuilder();
+
+            try (BufferedReader reader = new BufferedReader(
+                new InputStreamReader(
+                    connection.getInputStream(),
+                    StandardCharsets.UTF_8
+                )
+            )) {
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    response.append(line);
+                }
+            }
+
+            JSONObject result =
+                new JSONObject(response.toString());
+
+            JSONArray choices = result.getJSONArray("choices");
+
+            if (choices.length() == 0) {
+                return null;
+            }
+
+            return choices.getJSONObject(0)
+                .getJSONObject("message")
+                .optString("content", "").trim();
+
+        } finally {
+            if (connection != null) {
+                connection.disconnect();
+            }
         }
     }
 
@@ -163,7 +417,6 @@ public class WhatsAppNotificationService extends NotificationListenerService {
             notifications.put(item);
 
             JSONArray saved = new JSONArray();
-
             int start = Math.max(0, notifications.length() - 100);
 
             for (int i = start; i < notifications.length(); i++) {
@@ -187,7 +440,6 @@ public class WhatsAppNotificationService extends NotificationListenerService {
         }
 
         String digits = value.replaceAll("[^0-9]", "");
-
         return digits.length() >= 7 && digits.length() <= 15;
     }
 
@@ -201,9 +453,7 @@ public class WhatsAppNotificationService extends NotificationListenerService {
             try (Cursor cursor = getContentResolver().query(
                 lookupUri,
                 new String[]{ContactsContract.PhoneLookup._ID},
-                null,
-                null,
-                null
+                null, null, null
             )) {
                 return cursor != null && cursor.moveToFirst();
             }
@@ -284,7 +534,8 @@ public class WhatsAppNotificationService extends NotificationListenerService {
                 )
                 .setContentText(
                     "UNKNOWN NUMBER".equals(contactStatus)
-                        ? ("Unknown number: " + (phone.isEmpty() ? sender : phone))
+                        ? ("Unknown number: " +
+                            (phone.isEmpty() ? sender : phone))
                         : alertMessage
                 )
                 .setAutoCancel(true)
@@ -300,4 +551,3 @@ public class WhatsAppNotificationService extends NotificationListenerService {
         }
     }
 }
-

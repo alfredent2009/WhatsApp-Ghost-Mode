@@ -95,7 +95,7 @@ public class MainActivity extends Activity {
         addToggle("Manage call notifications", "manage_calls");
         addToggle("Manage group mention notifications", "manage_mentions");
         addToggle("Show message previews", "show_previews");
-
+        addToggle("AI Auto-Reply", "ai_auto_reply");
         addHeading("GHOST MODE DASHBOARD");
 
         dashboard = new TextView(this);
