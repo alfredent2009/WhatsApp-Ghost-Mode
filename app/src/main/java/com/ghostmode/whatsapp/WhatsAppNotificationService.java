@@ -219,7 +219,7 @@ public class WhatsAppNotificationService extends NotificationListenerService {
             }
 
             diagnostic.append(" | Reply action: ")
-                .append(findReplyAction(notification) != null);
+                .append(findReplyActionForMessage(sbn, title, message, isGroupConversation) != null);
             showGhostAlert(
                 "EMOJI CHECK", title, diagnostic.toString(), "", "DIAGNOSTIC"
             );
@@ -232,7 +232,7 @@ public class WhatsAppNotificationService extends NotificationListenerService {
                 && !message.trim().isEmpty()) {
 
             Notification.Action replyAction =
-                findReplyAction(notification);
+                findReplyActionForMessage(sbn, title, message, isGroupConversation);
 
             if (replyAction != null) {
                 final String sender = title;
@@ -249,6 +249,61 @@ public class WhatsAppNotificationService extends NotificationListenerService {
                 Log.d(TAG, "No WhatsApp reply action available.");
             }
         }
+    }
+
+    private Notification.Action findReplyActionForMessage(
+        StatusBarNotification posted,
+        String sender,
+        String message,
+        boolean isGroup
+    ) {
+        if (isGroup) return null;
+
+        Notification.Action direct = findReplyAction(posted.getNotification());
+        if (direct != null) return direct;
+
+        try {
+            StatusBarNotification[] active = getActiveNotifications();
+            if (active == null) return null;
+
+            for (StatusBarNotification candidate : active) {
+                if (candidate == null ||
+                    !posted.getPackageName().equals(candidate.getPackageName())) continue;
+
+                Notification n = candidate.getNotification();
+                if (n == null || n.extras == null) continue;
+
+                Bundle extras = n.extras;
+                CharSequence t = extras.getCharSequence(Notification.EXTRA_TITLE);
+                CharSequence m = extras.getCharSequence(Notification.EXTRA_TEXT);
+
+                if (t == null || m == null ||
+                    !sender.equals(t.toString()) ||
+                    !message.equals(m.toString())) continue;
+
+                boolean hasFlag = Build.VERSION.SDK_INT >= 24 &&
+                    extras.containsKey(Notification.EXTRA_IS_GROUP_CONVERSATION);
+
+                CharSequence conversationTitle = Build.VERSION.SDK_INT >= 24
+                    ? extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE) : null;
+
+                boolean hasConversationTitle = conversationTitle != null &&
+                    !conversationTitle.toString().trim().isEmpty();
+
+                boolean group = (hasFlag &&
+                    extras.getBoolean(Notification.EXTRA_IS_GROUP_CONVERSATION, false))
+                    || (!hasFlag && hasConversationTitle);
+
+                if (group) continue;
+
+                Notification.Action found = findReplyAction(n);
+                if (found != null) return found;
+            }
+        } catch (Exception e) {
+            Log.e(TAG, "Active notification search failed.", e);
+        }
+
+        return null;
     }
 
     private Notification.Action findReplyAction(
