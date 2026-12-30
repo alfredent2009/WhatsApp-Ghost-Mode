@@ -44,11 +44,18 @@ public class WhatsAppNotificationService extends NotificationListenerService {
         Executors.newSingleThreadExecutor();
 
     @Override
+    public void onListenerConnected() {
+        super.onListenerConnected();
+        showGhostAlert("LISTENER CONNECTED", "Ghost Mode", "Android connected to notification listener", "", "DIAGNOSTIC");
+    }
+
+    @Override
     public void onNotificationPosted(StatusBarNotification sbn) {
 
         if (!"com.whatsapp".equals(sbn.getPackageName())) {
             return;
         }
+        showGhostAlert("LISTENER CHECK", "Ghost Mode", "WhatsApp notification reached Ghost Mode", "", "DIAGNOSTIC");
 
         Notification notification = sbn.getNotification();
         Bundle extras = notification.extras;
@@ -181,13 +188,40 @@ public class WhatsAppNotificationService extends NotificationListenerService {
 
         if ("MESSAGE".equals(type)
                 && settings.getBoolean("ai_auto_reply", false)) {
-            String diagnostic =
-                "Group flag: " + hasGroupFlag
-                + " | Is group: " + isGroupConversation
-                + " | Reply action: "
-                + (findReplyAction(notification) != null);
+            StringBuilder diagnostic = new StringBuilder();
+            diagnostic.append("Group flag: ").append(hasGroupFlag)
+                .append(" | Is group: ").append(isGroupConversation);
+
+            Notification.Action[] debugActions = notification.actions;
+            diagnostic.append(" | Action count: ")
+                .append(debugActions == null ? 0 : debugActions.length);
+
+            if (debugActions != null) {
+                for (int i = 0; i < debugActions.length; i++) {
+                    Notification.Action a = debugActions[i];
+                    if (a == null) continue;
+
+                    RemoteInput[] inputs = a.getRemoteInputs();
+                    diagnostic.append(" | A").append(i)
+                        .append(": ").append(a.title)
+                        .append(", intent=").append(a.actionIntent != null)
+                        .append(", inputs=").append(inputs == null ? 0 : inputs.length);
+
+                    if (inputs != null) {
+                        for (RemoteInput input : inputs) {
+                            if (input != null) {
+                                diagnostic.append(", freeForm=")
+                                    .append(input.getAllowFreeFormInput());
+                            }
+                        }
+                    }
+                }
+            }
+
+            diagnostic.append(" | Reply action: ")
+                .append(findReplyAction(notification) != null);
             showGhostAlert(
-                "EMOJI CHECK", title, diagnostic, "", "DIAGNOSTIC"
+                "EMOJI CHECK", title, diagnostic.toString(), "", "DIAGNOSTIC"
             );
         }
 
@@ -222,21 +256,39 @@ public class WhatsAppNotificationService extends NotificationListenerService {
     ) {
         Notification.Action[] actions = notification.actions;
 
+        Log.d(TAG, "ACTION INSPECT: action count="
+            + (actions == null ? "null" : actions.length));
+
         if (actions == null) {
             return null;
         }
 
-        for (Notification.Action action : actions) {
-            if (action == null || action.actionIntent == null) {
+        for (int i = 0; i < actions.length; i++) {
+            Notification.Action action = actions[i];
+
+            if (action == null) {
+                Log.d(TAG, "ACTION INSPECT: action " + i + " is null");
                 continue;
             }
 
             RemoteInput[] inputs = action.getRemoteInputs();
-            if (inputs == null) continue;
+
+            Log.d(TAG, "ACTION INSPECT: action " + i
+                + " title=" + action.title
+                + " intent=" + (action.actionIntent != null)
+                + " remoteInputs=" + (inputs == null ? "null" : inputs.length));
+
+            if (action.actionIntent == null || inputs == null) {
+                continue;
+            }
 
             for (RemoteInput input : inputs) {
-                if (input != null && input.getAllowFreeFormInput()) {
-                    Log.d(TAG, "Emoji found a text reply action.");
+                if (input != null) {
+                    Log.d(TAG, "ACTION INSPECT: input key="
+                        + input.getResultKey()
+                        + " freeForm=" + input.getAllowFreeFormInput());
+
+                    Log.d(TAG, "Emoji found a WhatsApp reply input.");
                     return action;
                 }
             }
@@ -271,6 +323,7 @@ public class WhatsAppNotificationService extends NotificationListenerService {
         }
 
         try {
+            Log.d(TAG, "EMOJI: Starting AI request.");
             String reply = requestAIReply(sender, incomingMessage);
 
             if (reply == null || reply.trim().isEmpty()) {
@@ -278,9 +331,11 @@ public class WhatsAppNotificationService extends NotificationListenerService {
                 return;
             }
 
+            Log.d(TAG, "EMOJI: AI response received.");
             RemoteInput[] remoteInputs = action.getRemoteInputs();
 
             if (remoteInputs == null || remoteInputs.length == 0) {
+                Log.e(TAG, "EMOJI: WhatsApp RemoteInput is missing.");
                 return;
             }
 
@@ -308,6 +363,7 @@ public class WhatsAppNotificationService extends NotificationListenerService {
                 remoteInputs, fillInIntent, results
             );
 
+            Log.d(TAG, "EMOJI: Sending reply to WhatsApp.");
             action.actionIntent.send(
                 this, 0, fillInIntent
             );
