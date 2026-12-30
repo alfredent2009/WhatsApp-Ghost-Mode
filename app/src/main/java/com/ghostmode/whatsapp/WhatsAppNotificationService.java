@@ -82,6 +82,25 @@ public class WhatsAppNotificationService extends NotificationListenerService {
             }
         }
 
+        if (message.trim().isEmpty() && Build.VERSION.SDK_INT >= 24) {
+            android.os.Parcelable[] rawMessages =
+                extras.getParcelableArray(Notification.EXTRA_MESSAGES);
+
+            if (rawMessages != null) {
+                for (int i = rawMessages.length - 1; i >= 0; i--) {
+                    if (rawMessages[i] instanceof Bundle) {
+                        CharSequence text =
+                            ((Bundle) rawMessages[i]).getCharSequence("text");
+                        if (text != null && !text.toString().trim().isEmpty()) {
+                            message = text.toString();
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+
+
         String type = detectType(notification, title, message);
 
         SharedPreferences settings =
@@ -103,12 +122,26 @@ public class WhatsAppNotificationService extends NotificationListenerService {
                     Notification.EXTRA_IS_GROUP_CONVERSATION
                 );
 
+        CharSequence conversationTitle =
+            Build.VERSION.SDK_INT >= 24
+                ? extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)
+                : null;
+
+        boolean hasConversationTitle =
+            conversationTitle != null
+                && !conversationTitle.toString().trim().isEmpty();
+
         boolean isGroupConversation =
+            (hasGroupFlag && extras.getBoolean(
+                Notification.EXTRA_IS_GROUP_CONVERSATION, false
+            )) || (!hasGroupFlag && hasConversationTitle);
+
+        boolean isPrivateConversation =
             hasGroupFlag
-                && extras.getBoolean(
-                    Notification.EXTRA_IS_GROUP_CONVERSATION,
-                    false
-                );
+                ? !isGroupConversation
+                : !hasConversationTitle
+                    && !title.trim().isEmpty()
+                    && !"New message".equalsIgnoreCase(title.trim());
 
         String phone = "";
         String contactStatus = isGroupConversation
@@ -160,8 +193,7 @@ public class WhatsAppNotificationService extends NotificationListenerService {
 
         // Emoji only replies to explicitly identified private messages.
         if ("MESSAGE".equals(type)
-                && hasGroupFlag
-                && !isGroupConversation
+                && isPrivateConversation
                 && settings.getBoolean("ai_auto_reply", false)
                 && !message.trim().isEmpty()) {
 
@@ -195,11 +227,18 @@ public class WhatsAppNotificationService extends NotificationListenerService {
         }
 
         for (Notification.Action action : actions) {
-            RemoteInput[] inputs = action.getRemoteInputs();
+            if (action == null || action.actionIntent == null) {
+                continue;
+            }
 
-            if (inputs != null && inputs.length > 0
-                    && action.actionIntent != null) {
-                return action;
+            RemoteInput[] inputs = action.getRemoteInputs();
+            if (inputs == null) continue;
+
+            for (RemoteInput input : inputs) {
+                if (input != null && input.getAllowFreeFormInput()) {
+                    Log.d(TAG, "Emoji found a text reply action.");
+                    return action;
+                }
             }
         }
 
@@ -230,11 +269,6 @@ public class WhatsAppNotificationService extends NotificationListenerService {
             Log.d(TAG, "Duplicate AI reply skipped.");
             return;
         }
-
-        prefs.edit()
-            .putString("last_ai_reply_fingerprint", fingerprint)
-            .putLong("last_ai_reply_time", now)
-            .apply();
 
         try {
             String reply = requestAIReply(sender, incomingMessage);
@@ -277,6 +311,11 @@ public class WhatsAppNotificationService extends NotificationListenerService {
             action.actionIntent.send(
                 this, 0, fillInIntent
             );
+
+            prefs.edit()
+                .putString("last_ai_reply_fingerprint", fingerprint)
+                .putLong("last_ai_reply_time", System.currentTimeMillis())
+                .apply();
 
             Log.d(TAG, "Emoji WhatsApp reply sent.");
 
