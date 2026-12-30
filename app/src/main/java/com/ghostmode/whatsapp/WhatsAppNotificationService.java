@@ -52,7 +52,7 @@ public class WhatsAppNotificationService extends NotificationListenerService {
     @Override
     public void onNotificationPosted(StatusBarNotification sbn) {
 
-        if (!"com.whatsapp".equals(sbn.getPackageName())) {
+        if (!"com.whatsapp".equals(sbn.getPackageName()) && !"com.whatsapp.w4b".equals(sbn.getPackageName())) {
             return;
         }
         showGhostAlert("LISTENER CHECK", "Ghost Mode", "WhatsApp notification reached Ghost Mode", "", "DIAGNOSTIC");
