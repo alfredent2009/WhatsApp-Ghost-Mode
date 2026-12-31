@@ -237,7 +237,10 @@ public class WhatsAppNotificationService extends NotificationListenerService {
             final String sender = title;
             final String incomingMessage = message;
             final String fingerprint =
-                sbn.getKey() + "|" + incomingMessage;
+                sbn.getPackageName() + "|"
+                + sender.trim().toLowerCase(Locale.ROOT) + "|"
+                + incomingMessage.trim().replaceAll("\\s+", " ")
+                    .toLowerCase(Locale.ROOT);
 
             AI_EXECUTOR.execute(() ->
                 generateAndSendReply(
@@ -498,36 +501,58 @@ public class WhatsAppNotificationService extends NotificationListenerService {
             );
 
             JSONObject systemMessage = new JSONObject();
-            systemMessage.put(
-                "role", "system"
-            );
+            systemMessage.put("role", "system");
             systemMessage.put(
                 "content",
-                "You are Emoji, a friendly WhatsApp assistant. " +
-                "Write a natural, helpful, concise reply as the " +
-                "phone owner's assistant. Do not claim to be the " +
-                "phone owner. Do not invent personal facts or " +
-                "make promises. Usually reply in one or two " +
-                "sentences. Do not mention AI unless asked."
-            );
-
-            JSONObject userMessage = new JSONObject();
-            userMessage.put("role", "user");
-            userMessage.put(
-                "content",
-                "Sender: " + sender +
-                "\nIncoming WhatsApp message: " + incomingMessage
+                "You are Emoji, a helpful and natural WhatsApp assistant. " +
+                "Answer the sender's actual question directly and thoughtfully. " +
+                "Use the recent conversation to understand follow-up questions. " +
+                "When helping with a novel, give useful creative and writing advice. " +
+                "Be friendly, clear and conversational. Match the sender's language. " +
+                "Avoid generic greetings when a direct answer is needed. " +
+                "Do not invent personal facts or claim to be the phone owner. " +
+                "Do not add emojis unless they genuinely fit the reply."
             );
 
             JSONArray messages = new JSONArray();
             messages.put(systemMessage);
+
+            SharedPreferences historyPrefs =
+                getSharedPreferences(SETTINGS, MODE_PRIVATE);
+
+            String historyKey = "emoji_history_" +
+                Integer.toHexString(
+                    sender.trim().toLowerCase(Locale.ROOT).hashCode()
+                );
+
+            JSONArray history;
+            try {
+                history = new JSONArray(
+                    historyPrefs.getString(historyKey, "[]")
+                );
+            } catch (Exception historyError) {
+                history = new JSONArray();
+            }
+
+            // Keep only the latest three exchanges (six messages).
+            int firstMessage = Math.max(0, history.length() - 6);
+            for (int i = firstMessage; i < history.length(); i++) {
+                JSONObject oldMessage = history.optJSONObject(i);
+                if (oldMessage != null) {
+                    messages.put(oldMessage);
+                }
+            }
+
+            JSONObject userMessage = new JSONObject();
+            userMessage.put("role", "user");
+            userMessage.put("content", incomingMessage);
             messages.put(userMessage);
 
             JSONObject request = new JSONObject();
             request.put("model", "Qwen2.5-0.5B-Instruct");
             request.put("messages", messages);
-            request.put("max_tokens", 100);
-            request.put("temperature", 0.7);
+            request.put("max_tokens", 180);
+            request.put("temperature", 0.6);
 
             byte[] body = request.toString().getBytes(
                 StandardCharsets.UTF_8
@@ -567,9 +592,32 @@ public class WhatsAppNotificationService extends NotificationListenerService {
                 return null;
             }
 
-            return choices.getJSONObject(0)
+            String reply = choices.getJSONObject(0)
                 .getJSONObject("message")
                 .optString("content", "").trim();
+
+            if (!reply.isEmpty()) {
+                // Save this exchange for the next message from this contact.
+                history.put(userMessage);
+
+                JSONObject assistantMessage = new JSONObject();
+                assistantMessage.put("role", "assistant");
+                assistantMessage.put("content", reply);
+                history.put(assistantMessage);
+
+                JSONArray recentHistory = new JSONArray();
+                int keepFrom = Math.max(0, history.length() - 6);
+
+                for (int i = keepFrom; i < history.length(); i++) {
+                    recentHistory.put(history.get(i));
+                }
+
+                historyPrefs.edit()
+                    .putString(historyKey, recentHistory.toString())
+                    .apply();
+            }
+
+            return reply;
 
         } finally {
             if (connection != null) {
