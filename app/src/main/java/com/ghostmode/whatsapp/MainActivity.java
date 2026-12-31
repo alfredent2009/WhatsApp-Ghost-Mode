@@ -90,6 +90,17 @@ public class MainActivity extends Activity {
             ));
         });
 
+        Button emojiAccessibilityButton = new Button(this);
+        emojiAccessibilityButton.setText("ENABLE EMOJI ACCESSIBILITY");
+        emojiAccessibilityButton.setOnClickListener(v -> {
+            startActivity(new Intent(
+                Settings.ACTION_ACCESSIBILITY_SETTINGS
+            ));
+        });
+
+        layout.addView(accessButton);
+        layout.addView(emojiAccessibilityButton);
+
         addHeading("NOTIFICATION MANAGEMENT");
         addToggle("Manage message notifications", "manage_messages");
         addToggle("Manage call notifications", "manage_calls");
