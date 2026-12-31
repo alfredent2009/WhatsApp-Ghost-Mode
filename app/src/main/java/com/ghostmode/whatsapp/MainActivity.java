@@ -127,7 +127,6 @@ public class MainActivity extends Activity {
             loadNotifications();
         });
 
-        layout.addView(accessButton);
         layout.addView(refreshButton);
         layout.addView(clearButton);
 
