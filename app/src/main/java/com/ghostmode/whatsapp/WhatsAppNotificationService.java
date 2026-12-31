@@ -234,20 +234,17 @@ public class WhatsAppNotificationService extends NotificationListenerService {
             Notification.Action replyAction =
                 findReplyActionForMessage(sbn, title, message, isGroupConversation);
 
-            if (replyAction != null) {
-                final String sender = title;
-                final String incomingMessage = message;
-                final String fingerprint =
-                    sbn.getKey() + "|" + incomingMessage;
+            final String sender = title;
+            final String incomingMessage = message;
+            final String fingerprint =
+                sbn.getKey() + "|" + incomingMessage;
 
-                AI_EXECUTOR.execute(() ->
-                    generateAndSendReply(
-                        replyAction, sender, incomingMessage, fingerprint
-                    )
-                );
-            } else {
-                Log.d(TAG, "No WhatsApp reply action available.");
-            }
+            AI_EXECUTOR.execute(() ->
+                generateAndSendReply(
+                    replyAction, sender, incomingMessage,
+                    fingerprint, sbn.getPackageName()
+                )
+            );
         }
     }
 
@@ -356,7 +353,8 @@ public class WhatsAppNotificationService extends NotificationListenerService {
         Notification.Action action,
         String sender,
         String incomingMessage,
-        String fingerprint
+        String fingerprint,
+        String whatsappPackage
     ) {
         SharedPreferences prefs =
             getSharedPreferences(SETTINGS, MODE_PRIVATE);
@@ -386,49 +384,94 @@ public class WhatsAppNotificationService extends NotificationListenerService {
                 return;
             }
 
+            reply = reply.trim();
             Log.d(TAG, "EMOJI: AI response received.");
-            RemoteInput[] remoteInputs = action.getRemoteInputs();
 
-            if (remoteInputs == null || remoteInputs.length == 0) {
-                Log.e(TAG, "EMOJI: WhatsApp RemoteInput is missing.");
-                return;
-            }
+            // Preferred method: WhatsApp notification RemoteInput.
+            if (action != null && action.actionIntent != null) {
+                RemoteInput[] remoteInputs = action.getRemoteInputs();
 
-            Bundle results = new Bundle();
-            boolean added = false;
+                if (remoteInputs != null && remoteInputs.length > 0) {
+                    Bundle results = new Bundle();
+                    boolean added = false;
 
-            for (RemoteInput input : remoteInputs) {
-                if (input.getAllowFreeFormInput()) {
-                    results.putCharSequence(
-                        input.getResultKey(), reply.trim()
-                    );
-                    added = true;
+                    for (RemoteInput input : remoteInputs) {
+                        if (input != null && input.getAllowFreeFormInput()) {
+                            results.putCharSequence(
+                                input.getResultKey(), reply
+                            );
+                            added = true;
+                        }
+                    }
+
+                    if (added) {
+                        android.content.Intent fillInIntent =
+                            new android.content.Intent();
+
+                        RemoteInput.addResultsToIntent(
+                            remoteInputs, fillInIntent, results
+                        );
+
+                        try {
+                            Log.d(TAG, "EMOJI: Sending through RemoteInput.");
+                            action.actionIntent.send(
+                                this, 0, fillInIntent
+                            );
+
+                            prefs.edit()
+                                .putString("last_ai_reply_fingerprint", fingerprint)
+                                .putLong("last_ai_reply_time", System.currentTimeMillis())
+                                .apply();
+
+                            Log.d(TAG, "Emoji WhatsApp reply sent.");
+                            return;
+
+                        } catch (Exception sendError) {
+                            Log.e(TAG,
+                                "RemoteInput failed; trying Accessibility queue.",
+                                sendError);
+                        }
+                    }
                 }
             }
 
-            if (!added) {
-                Log.e(TAG, "No free-form WhatsApp reply input.");
-                return;
+            // Fallback: queue the reply for Emoji Accessibility.
+            synchronized (prefs) {
+                String queued = prefs.getString("pending_ai_replies", "[]");
+                org.json.JSONArray queue =
+                    new org.json.JSONArray(queued);
+
+                boolean alreadyQueued = false;
+
+                for (int i = 0; i < queue.length(); i++) {
+                    org.json.JSONObject item = queue.optJSONObject(i);
+                    if (item != null &&
+                            fingerprint.equals(item.optString("fingerprint"))) {
+                        alreadyQueued = true;
+                        break;
+                    }
+                }
+
+                if (!alreadyQueued) {
+                    org.json.JSONObject item = new org.json.JSONObject();
+                    item.put("sender", sender);
+                    item.put("message", incomingMessage);
+                    item.put("reply", reply);
+                    item.put("fingerprint", fingerprint);
+                    item.put("package", whatsappPackage);
+                    item.put("created", System.currentTimeMillis());
+
+                    queue.put(item);
+
+                    prefs.edit()
+                        .putString("pending_ai_replies", queue.toString())
+                        .apply();
+
+                    Log.d(TAG, "EMOJI: Reply queued for Accessibility.");
+                } else {
+                    Log.d(TAG, "Emoji reply already queued.");
+                }
             }
-
-            android.content.Intent fillInIntent =
-                new android.content.Intent();
-
-            RemoteInput.addResultsToIntent(
-                remoteInputs, fillInIntent, results
-            );
-
-            Log.d(TAG, "EMOJI: Sending reply to WhatsApp.");
-            action.actionIntent.send(
-                this, 0, fillInIntent
-            );
-
-            prefs.edit()
-                .putString("last_ai_reply_fingerprint", fingerprint)
-                .putLong("last_ai_reply_time", System.currentTimeMillis())
-                .apply();
-
-            Log.d(TAG, "Emoji WhatsApp reply sent.");
 
         } catch (Exception e) {
             Log.e(TAG, "Emoji auto-reply failed", e);
