@@ -39,6 +39,77 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        showHome();
+    }
+
+    private boolean isWhatsAppInstalled(String packageName) {
+        return getPackageManager().getLaunchIntentForPackage(packageName) != null;
+    }
+
+    private void showHome() {
+        messagesList = null;
+        unknownList = null;
+        callsList = null;
+        mentionsList = null;
+        restrictedList = null;
+        dashboard = null;
+        restrictionStatus = null;
+
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout home = new LinearLayout(this);
+        home.setOrientation(LinearLayout.VERTICAL);
+        home.setPadding(25, 40, 25, 30);
+        home.setBackgroundColor(Color.rgb(15, 25, 22));
+
+        TextView title = new TextView(this);
+        title.setText("EMOJI");
+        title.setTextSize(30);
+        title.setTextColor(Color.WHITE);
+        title.setGravity(Gravity.CENTER);
+        home.addView(title);
+
+        TextView subtitle = new TextView(this);
+        subtitle.setText("Choose your WhatsApp account dashboard");
+        subtitle.setTextSize(16);
+        subtitle.setTextColor(Color.rgb(50, 220, 140));
+        subtitle.setGravity(Gravity.CENTER);
+        subtitle.setPadding(0, 10, 0, 30);
+        home.addView(subtitle);
+
+        boolean messenger = isWhatsAppInstalled("com.whatsapp");
+        boolean business = isWhatsAppInstalled("com.whatsapp.w4b");
+
+        Button messengerButton = new Button(this);
+        messengerButton.setText(messenger
+            ? "WHATSAPP MESSENGER DASHBOARD"
+            : "WHATSAPP MESSENGER NOT INSTALLED");
+        messengerButton.setEnabled(messenger);
+        messengerButton.setOnClickListener(v -> showDashboard(false));
+        home.addView(messengerButton);
+
+        Button businessButton = new Button(this);
+        businessButton.setText(business
+            ? "WHATSAPP BUSINESS DASHBOARD"
+            : "WHATSAPP BUSINESS NOT INSTALLED");
+        businessButton.setEnabled(business);
+        businessButton.setOnClickListener(v -> showDashboard(true));
+        home.addView(businessButton);
+
+        TextView note = new TextView(this);
+        note.setText(
+            "App detection confirms installation only. " +
+            "It does not verify the phone number registered in that app."
+        );
+        note.setTextColor(Color.LTGRAY);
+        note.setTextSize(13);
+        note.setPadding(0, 25, 0, 10);
+        home.addView(note);
+
+        scroll.addView(home);
+        setContentView(scroll);
+    }
+
+    private void showDashboard(boolean business) {
 
         if (android.os.Build.VERSION.SDK_INT >= 33
                 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
@@ -55,8 +126,14 @@ public class MainActivity extends Activity {
             );
         }
 
-        settings = getSharedPreferences(PREFS, MODE_PRIVATE);
-        data = getSharedPreferences("GhostModeData", MODE_PRIVATE);
+        settings = getSharedPreferences(
+            business ? "GhostModeBusinessSettings" : PREFS,
+            MODE_PRIVATE
+        );
+        data = getSharedPreferences(
+            business ? "GhostModeBusinessData" : "GhostModeData",
+            MODE_PRIVATE
+        );
 
         ScrollView scroll = new ScrollView(this);
 
@@ -64,6 +141,11 @@ public class MainActivity extends Activity {
         layout.setOrientation(LinearLayout.VERTICAL);
         layout.setPadding(25, 30, 25, 30);
         layout.setBackgroundColor(Color.rgb(15, 25, 22));
+        Button backButton = new Button(this);
+        backButton.setText("BACK TO EMOJI HOME");
+        backButton.setOnClickListener(v -> showHome());
+        layout.addView(backButton);
+
 
         TextView title = new TextView(this);
         title.setText("WHATSAPP GHOST MODE");
@@ -220,6 +302,7 @@ public class MainActivity extends Activity {
 
         scroll.addView(layout);
         setContentView(scroll);
+     
     }
 
     private LinearLayout createSection() {

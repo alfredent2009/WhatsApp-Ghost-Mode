@@ -110,8 +110,7 @@ public class WhatsAppNotificationService extends NotificationListenerService {
 
         String type = detectType(notification, title, message);
 
-        SharedPreferences settings =
-            getSharedPreferences(SETTINGS, MODE_PRIVATE);
+        SharedPreferences settings = getSettingsForPackage(sbn.getPackageName());
 
         boolean suppress;
 
@@ -177,7 +176,8 @@ public class WhatsAppNotificationService extends NotificationListenerService {
         ).format(new Date());
 
         saveNotification(
-            title, message, type, phone, contactStatus, time
+            title, message, type, phone, contactStatus, time,
+            sbn.getPackageName()
         );
 
         if (!"MESSAGE".equals(type)
@@ -259,6 +259,20 @@ public class WhatsAppNotificationService extends NotificationListenerService {
                 )
             );
         }
+    }
+
+    private SharedPreferences getSettingsForPackage(String whatsappPackage) {
+        String file = "com.whatsapp.w4b".equals(whatsappPackage)
+            ? "GhostModeBusinessSettings"
+            : SETTINGS;
+        return getSharedPreferences(file, MODE_PRIVATE);
+    }
+
+    private SharedPreferences getDataForPackage(String whatsappPackage) {
+        String file = "com.whatsapp.w4b".equals(whatsappPackage)
+            ? "GhostModeBusinessData"
+            : PREFS;
+        return getSharedPreferences(file, MODE_PRIVATE);
     }
 
     private Notification.Action findReplyActionForMessage(
@@ -369,8 +383,7 @@ public class WhatsAppNotificationService extends NotificationListenerService {
         String fingerprint,
         String whatsappPackage
     ) {
-        SharedPreferences prefs =
-            getSharedPreferences(SETTINGS, MODE_PRIVATE);
+        SharedPreferences prefs = getSettingsForPackage(whatsappPackage);
 
         String previous = prefs.getString(
             "last_ai_reply_fingerprint", ""
@@ -390,7 +403,7 @@ public class WhatsAppNotificationService extends NotificationListenerService {
 
         try {
             Log.d(TAG, "EMOJI: Starting AI request.");
-            String reply = requestAIReply(sender, incomingMessage);
+            String reply = requestAIReply(sender, incomingMessage, whatsappPackage);
 
             if (reply == null || reply.trim().isEmpty()) {
                 Log.e(TAG, "Emoji returned an empty reply.");
@@ -493,7 +506,8 @@ public class WhatsAppNotificationService extends NotificationListenerService {
 
     private String requestAIReply(
         String sender,
-        String incomingMessage
+        String incomingMessage,
+        String whatsappPackage
     ) throws Exception {
 
         HttpURLConnection connection = null;
@@ -528,7 +542,7 @@ public class WhatsAppNotificationService extends NotificationListenerService {
             messages.put(systemMessage);
 
             SharedPreferences historyPrefs =
-                getSharedPreferences(SETTINGS, MODE_PRIVATE);
+                getSettingsForPackage(whatsappPackage);
 
             String historyKey = "emoji_history_" +
                 Integer.toHexString(
@@ -659,10 +673,10 @@ public class WhatsAppNotificationService extends NotificationListenerService {
         String type,
         String phone,
         String contactStatus,
-        String time
+        String time,
+        String whatsappPackage
     ) {
-        SharedPreferences prefs =
-            getSharedPreferences(PREFS, MODE_PRIVATE);
+        SharedPreferences prefs = getDataForPackage(whatsappPackage);
 
         try {
             JSONArray notifications = new JSONArray(
