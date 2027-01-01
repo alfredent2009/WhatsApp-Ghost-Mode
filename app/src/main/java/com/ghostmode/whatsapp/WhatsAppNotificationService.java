@@ -157,10 +157,14 @@ public class WhatsAppNotificationService extends NotificationListenerService {
 
         if (!isGroupConversation && looksLikePhoneNumber(title)) {
             phone = title;
-            contactStatus = isSavedContact(phone)
-                ? "SAVED CONTACT"
-                : "UNKNOWN NUMBER";
+            contactStatus = getContactStatus(phone);
         }
+
+        boolean isRestricted = "MESSAGE".equals(type)
+            && isPrivateConversation
+            && !isGroupConversation
+            && looksLikePhoneNumber(title)
+            && isRestrictedNumber(settings, title);
 
         if ("MESSAGE".equals(type)) {
             suppress = "UNKNOWN NUMBER".equals(contactStatus)
@@ -179,6 +183,11 @@ public class WhatsAppNotificationService extends NotificationListenerService {
         if (!"MESSAGE".equals(type)
                 || "UNKNOWN NUMBER".equals(contactStatus)) {
             showGhostAlert(type, title, message, phone, contactStatus);
+        }
+
+        if (isRestricted) {
+            suppress = true;
+            Log.d(TAG, "Locally restricted sender notification detected.");
         }
 
         if (suppress && sbn.isClearable()) {
@@ -228,6 +237,7 @@ public class WhatsAppNotificationService extends NotificationListenerService {
         // Emoji only replies to explicitly identified private messages.
         if ("MESSAGE".equals(type)
                 && isPrivateConversation
+                && !isRestricted
                 && settings.getBoolean("ai_auto_reply", false)
                 && !message.trim().isEmpty()) {
 
@@ -687,6 +697,34 @@ public class WhatsAppNotificationService extends NotificationListenerService {
         }
     }
 
+    private String normalizePhoneNumber(String value) {
+        return value == null ? "" : value.replaceAll("[^0-9]", "");
+    }
+
+    private boolean isRestrictedNumber(
+        SharedPreferences settings,
+        String phone
+    ) {
+        String target = normalizePhoneNumber(phone);
+        if (target.isEmpty()) return false;
+
+        try {
+            JSONArray numbers = new JSONArray(
+                settings.getString("restricted_numbers", "[]")
+            );
+
+            for (int i = 0; i < numbers.length(); i++) {
+                if (target.equals(normalizePhoneNumber(numbers.optString(i)))) {
+                    return true;
+                }
+            }
+        } catch (Exception e) {
+            Log.e(TAG, "Could not read restricted numbers", e);
+        }
+
+        return false;
+    }
+
     private boolean looksLikePhoneNumber(String value) {
         if (value == null) {
             return false;
@@ -696,7 +734,7 @@ public class WhatsAppNotificationService extends NotificationListenerService {
         return digits.length() >= 7 && digits.length() <= 15;
     }
 
-    private boolean isSavedContact(String phone) {
+    private String getContactStatus(String phone) {
         try {
             Uri lookupUri = Uri.withAppendedPath(
                 ContactsContract.PhoneLookup.CONTENT_FILTER_URI,
@@ -708,12 +746,17 @@ public class WhatsAppNotificationService extends NotificationListenerService {
                 new String[]{ContactsContract.PhoneLookup._ID},
                 null, null, null
             )) {
-                return cursor != null && cursor.moveToFirst();
-            }
+                if (cursor == null) {
+                    return "UNAVAILABLE";
+                }
 
+                return cursor.moveToFirst()
+                    ? "SAVED CONTACT"
+                    : "UNKNOWN NUMBER";
+            }
         } catch (Exception e) {
             Log.e(TAG, "Contact lookup failed", e);
-            return false;
+            return "UNAVAILABLE";
         }
     }
 

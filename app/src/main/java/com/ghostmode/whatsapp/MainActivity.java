@@ -15,6 +15,7 @@ import android.widget.TextView;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.ScrollView;
+import android.widget.EditText;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -26,6 +27,8 @@ public class MainActivity extends Activity {
     private LinearLayout unknownList;
     private LinearLayout callsList;
     private LinearLayout mentionsList;
+    private LinearLayout restrictedList;
+    private TextView restrictionStatus;
 
     private TextView dashboard;
     private SharedPreferences settings;
@@ -107,6 +110,68 @@ public class MainActivity extends Activity {
         addToggle("Manage group mention notifications", "manage_mentions");
         addToggle("Show message previews", "show_previews");
         addToggle("AI Auto-Reply", "ai_auto_reply");
+
+        addHeading("LOCAL SENDER RESTRICTIONS");
+
+        TextView restrictionInfo = new TextView(this);
+        restrictionInfo.setText(
+            "Add a phone number to locally dismiss identifiable private-message notifications. " +
+            "This does not block messages on WhatsApp servers."
+        );
+        restrictionInfo.setTextColor(Color.LTGRAY);
+        restrictionInfo.setTextSize(13);
+        layout.addView(restrictionInfo);
+
+        EditText restrictionInput = new EditText(this);
+        restrictionInput.setSingleLine(true);
+        restrictionInput.setHint("Enter phone number with country code");
+        restrictionInput.setTextColor(Color.WHITE);
+        restrictionInput.setHintTextColor(Color.LTGRAY);
+        layout.addView(restrictionInput);
+
+        Button addRestrictionButton = new Button(this);
+        addRestrictionButton.setText("RESTRICT NUMBER");
+        addRestrictionButton.setOnClickListener(v -> {
+            String number = restrictionInput.getText().toString()
+                .replaceAll("[^0-9]", "");
+
+            if (number.length() < 7 || number.length() > 15) {
+                restrictionStatus.setText("Enter a valid phone number (7–15 digits).");
+                return;
+            }
+
+            JSONArray numbers;
+            try {
+                numbers = new JSONArray(
+                    settings.getString("restricted_numbers", "[]")
+                );
+            } catch (Exception e) {
+                numbers = new JSONArray();
+            }
+
+            for (int i = 0; i < numbers.length(); i++) {
+                if (number.equals(numbers.optString(i).replaceAll("[^0-9]", ""))) {
+                    restrictionStatus.setText("That number is already restricted.");
+                    return;
+                }
+            }
+
+            numbers.put(number);
+            settings.edit().putString("restricted_numbers", numbers.toString()).apply();
+            restrictionInput.setText("");
+            restrictionStatus.setText("Number added to local restrictions.");
+            refreshRestrictedNumbers();
+        });
+        layout.addView(addRestrictionButton);
+
+        restrictionStatus = new TextView(this);
+        restrictionStatus.setTextColor(Color.rgb(50, 220, 140));
+        restrictionStatus.setPadding(0, 8, 0, 8);
+        layout.addView(restrictionStatus);
+
+        restrictedList = createSection();
+        refreshRestrictedNumbers();
+
         addHeading("GHOST MODE DASHBOARD");
 
         dashboard = new TextView(this);
@@ -192,6 +257,70 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         loadNotifications();
+        refreshRestrictedNumbers();
+    }
+
+    private void refreshRestrictedNumbers() {
+        if (restrictedList == null) return;
+
+        restrictedList.removeAllViews();
+
+        JSONArray numbers;
+        try {
+            numbers = new JSONArray(
+                settings.getString("restricted_numbers", "[]")
+            );
+        } catch (Exception e) {
+            numbers = new JSONArray();
+        }
+
+        if (numbers.length() == 0) {
+            addMessageTo(restrictedList, "No locally restricted numbers.");
+            return;
+        }
+
+        for (int i = 0; i < numbers.length(); i++) {
+            String number = numbers.optString(i);
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+
+            TextView label = new TextView(this);
+            label.setText(number);
+            label.setTextColor(Color.WHITE);
+            label.setTextSize(15);
+            label.setLayoutParams(new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1
+            ));
+
+            Button remove = new Button(this);
+            remove.setText("REMOVE");
+            remove.setOnClickListener(v -> {
+                JSONArray updated = new JSONArray();
+                JSONArray current;
+                try {
+                    current = new JSONArray(
+                        settings.getString("restricted_numbers", "[]")
+                    );
+                } catch (Exception e) {
+                    current = new JSONArray();
+                }
+
+                for (int j = 0; j < current.length(); j++) {
+                    String savedNumber = current.optString(j);
+                    if (!number.equals(savedNumber)) updated.put(savedNumber);
+                }
+
+                settings.edit().putString(
+                    "restricted_numbers", updated.toString()
+                ).apply();
+                refreshRestrictedNumbers();
+            });
+
+            row.addView(label);
+            row.addView(remove);
+            restrictedList.addView(row);
+        }
     }
 
     private void loadNotifications() {
