@@ -12,6 +12,7 @@ import android.provider.Settings;
 import android.content.SharedPreferences;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.widget.Toast;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.ScrollView;
@@ -185,6 +186,62 @@ public class MainActivity extends Activity {
 
         layout.addView(accessButton);
         layout.addView(emojiAccessibilityButton);
+
+        addHeading("WHATSAPP ACCOUNT REGISTRATION & LINKING");
+
+        TextView accountInfo = new TextView(this);
+        accountInfo.setText(business
+            ? "Register your WhatsApp Business phone number."
+            : "Register your WhatsApp Messenger phone number.");
+        accountInfo.setTextColor(Color.LTGRAY);
+        accountInfo.setTextSize(14);
+        layout.addView(accountInfo);
+
+        EditText accountNumberInput = new EditText(this);
+        accountNumberInput.setSingleLine(true);
+        accountNumberInput.setInputType(android.text.InputType.TYPE_CLASS_PHONE);
+        accountNumberInput.setHint("Phone number with country code");
+        accountNumberInput.setTextColor(Color.WHITE);
+        accountNumberInput.setHintTextColor(Color.LTGRAY);
+        accountNumberInput.setText(settings.getString("account_phone_number", ""));
+        layout.addView(accountNumberInput);
+
+        TextView accountStatus = new TextView(this);
+        accountStatus.setText(settings.getString("account_phone_number", "").isEmpty()
+            ? "No number registered yet."
+            : "Number saved locally: " + settings.getString("account_phone_number", ""));
+        accountStatus.setTextColor(Color.rgb(50, 220, 140));
+        accountStatus.setTextSize(13);
+        layout.addView(accountStatus);
+
+        Button saveAccountButton = new Button(this);
+        saveAccountButton.setText("SAVE ACCOUNT NUMBER");
+        saveAccountButton.setOnClickListener(v -> {
+            String number = accountNumberInput.getText().toString().trim();
+            if (!number.matches("[+0-9][0-9+ ]{5,19}")) {
+                Toast.makeText(this, "Enter a valid phone number with country code",
+                    Toast.LENGTH_LONG).show();
+                return;
+            }
+            settings.edit().putString("account_phone_number", number).apply();
+            accountStatus.setText("Number saved locally: " + number);
+            Toast.makeText(this, "Account number saved", Toast.LENGTH_SHORT).show();
+        });
+        layout.addView(saveAccountButton);
+
+        Button openWhatsAppButton = new Button(this);
+        openWhatsAppButton.setText("OPEN " + (business ? "WHATSAPP BUSINESS" : "WHATSAPP MESSENGER"));
+        openWhatsAppButton.setOnClickListener(v -> {
+            String packageName = business ? "com.whatsapp.w4b" : "com.whatsapp";
+            Intent launchIntent = getPackageManager().getLaunchIntentForPackage(packageName);
+            if (launchIntent != null) {
+                startActivity(launchIntent);
+            } else {
+                Toast.makeText(this, "This WhatsApp app is not installed",
+                    Toast.LENGTH_LONG).show();
+            }
+        });
+        layout.addView(openWhatsAppButton);
 
         addHeading("NOTIFICATION MANAGEMENT");
         addToggle("Manage message notifications", "manage_messages");
