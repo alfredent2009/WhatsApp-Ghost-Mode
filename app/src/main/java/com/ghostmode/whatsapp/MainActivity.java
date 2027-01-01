@@ -209,7 +209,10 @@ public class MainActivity extends Activity {
         TextView accountStatus = new TextView(this);
         accountStatus.setText(settings.getString("account_phone_number", "").isEmpty()
             ? "No number registered yet."
-            : "Number saved locally: " + settings.getString("account_phone_number", ""));
+            : (settings.getBoolean("account_number_confirmed", false)
+                ? "User-confirmed in WhatsApp (not server-verified): "
+                : "Saved locally; confirmation pending: ")
+                + settings.getString("account_phone_number", ""));
         accountStatus.setTextColor(Color.rgb(50, 220, 140));
         accountStatus.setTextSize(13);
         layout.addView(accountStatus);
@@ -223,8 +226,11 @@ public class MainActivity extends Activity {
                     Toast.LENGTH_LONG).show();
                 return;
             }
-            settings.edit().putString("account_phone_number", number).apply();
-            accountStatus.setText("Number saved locally: " + number);
+            settings.edit()
+                .putString("account_phone_number", number)
+                .putBoolean("account_number_confirmed", false)
+                .apply();
+            accountStatus.setText("Saved locally; confirmation pending: " + number);
             Toast.makeText(this, "Account number saved", Toast.LENGTH_SHORT).show();
         });
         layout.addView(saveAccountButton);
@@ -242,6 +248,24 @@ public class MainActivity extends Activity {
             }
         });
         layout.addView(openWhatsAppButton);
+
+        Button confirmAccountButton = new Button(this);
+        confirmAccountButton.setText("I CONFIRMED THIS NUMBER IN WHATSAPP");
+        confirmAccountButton.setOnClickListener(v -> {
+            String savedNumber = settings.getString("account_phone_number", "");
+            if (savedNumber.isEmpty()) {
+                Toast.makeText(this, "Save the account number first",
+                    Toast.LENGTH_LONG).show();
+                return;
+            }
+            settings.edit().putBoolean("account_number_confirmed", true).apply();
+            accountStatus.setText(
+                "User-confirmed in WhatsApp (not server-verified): " + savedNumber
+            );
+            Toast.makeText(this, "Your confirmation was saved",
+                Toast.LENGTH_SHORT).show();
+        });
+        layout.addView(confirmAccountButton);
 
         addHeading("NOTIFICATION MANAGEMENT");
         addToggle("Manage message notifications", "manage_messages");
